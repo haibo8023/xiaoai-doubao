@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -16,13 +17,21 @@ from usb_registry import classified, parse_ioreg
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = ROOT / '.local'
-OTA_URL = 'https://cdn.cnbj1.fds.api.mi-img.com/xiaoqiang/rom/oh2p/mico_all_616cd9d93_1.62.2.bin'
-OTA_SHA = '08c6c0c5e7dfd3de59a7e37b4709ad90ab84e8025c799a642730e97ef53c0eba'
+FIRMWARE = {
+    '1.62.2': (
+        'https://cdn.cnbj1.fds.api.mi-img.com/xiaoqiang/rom/oh2p/mico_all_616cd9d93_1.62.2.bin',
+        '08c6c0c5e7dfd3de59a7e37b4709ad90ab84e8025c799a642730e97ef53c0eba',
+    ),
+    '1.62.41': (
+        'https://cdn.cnbj1.fds.api.mi-img.com/xiaoqiang/rom/oh2p/mico_all_3c21565bd_1.62.41.bin',
+        '7ae2965e997e706ced4e0c347ffcd1797cc82304cdd8a2f94cde215ec2f2b248',
+    ),
+}
 TOOL_URL = 'https://raw.githubusercontent.com/khadas/utils/0dee958a4c3c53c0546ef98758ed721183f11a5f/aml-flash-tool/tools/macos/update'
 TOOL_SHA = '19f37cc129d061512c24bffbbad3a51355d976c12d6091366fe7dfce3c949b30'
 SYSTEM = {'boot0':'system0','boot1':'system1'}
-NEXT = {1:'bash setup/02-get-firmware.sh',2:'bash setup/03-make-patch.sh',3:'bash setup/04-get-flash-tool.sh',4:'连接原装12V电源和数据Type-C线，然后 python3 setup/05-usb-connect.py --execute',5:'bash setup/06-backup.sh --execute',6:'刷写用 bash setup/07-flash.sh --i-accept-brick-risk；只读彩排用 --reset-only --execute',7:'在米家App抄下MAC，运行 bash setup/08-find-speaker.sh <MAC>'}
-DESC = {1:'检查Apple芯片Mac和依赖；用户按打印的brew命令自行安装。',2:'下载并核对OH2P 1.62.2，解包原厂rootfs；用户保持联网。',3:'生成专用RSA4096密钥，以公钥制作仅修改5个路径的镜像；不连接设备。',4:'下载固定Khadas update并取arm64，链接Homebrew libusb-compat；不访问USB。',5:'捕获同端口刷机窗口；先接电源和数据线，出现READY_TO_PLUG后拔DC立即插回；默认仅打印命令，--execute才identify。',6:'校准boot_part并双读boot0/boot1/system0/system1；用户保持电源和USB不动；--execute才读取。',7:'仅刷一次正在使用的system分区并读回，相同才reset；用户保持电源和USB不动；--i-accept-brick-risk才写；--reset-only --execute只reset。'}
+NEXT = {1:'bash setup/02-get-firmware.sh --firmware <米家 App 显示的版本>',2:'bash setup/03-make-patch.sh',3:'bash setup/04-get-flash-tool.sh',4:'连接原装12V电源和数据Type-C线，然后 python3 setup/05-usb-connect.py --execute',5:'bash setup/06-backup.sh --execute',6:'刷写用 bash setup/07-flash.sh --i-accept-brick-risk；只读彩排用 --reset-only --execute',7:'在米家App抄下MAC，运行 bash setup/08-find-speaker.sh <MAC>'}
+DESC = {1:'检查Apple芯片Mac和依赖；用户按打印的brew命令自行安装。',2:'按 --firmware 下载并核对所选版本的OH2P固件，解包原厂rootfs；用户保持联网。',3:'生成专用RSA4096密钥，以公钥制作仅修改5个路径的镜像；不连接设备。',4:'下载固定Khadas update并取arm64，链接Homebrew libusb-compat；不访问USB。',5:'捕获同端口刷机窗口；先接电源和数据线，出现READY_TO_PLUG后拔DC立即插回；默认仅打印命令，--execute才identify。',6:'校准boot_part并双读boot0/boot1/system0/system1；用户保持电源和USB不动；--execute才读取。',7:'仅刷一次正在使用的system分区并读回，相同才reset；用户保持电源和USB不动；--i-accept-brick-risk才写；--reset-only --execute只reset。'}
 
 class StatusParser(argparse.ArgumentParser):
     def error(self, message):
@@ -142,8 +151,11 @@ def prepare(step,a):
     if step==2:
         from validate_ota_layout import main as layout
         from verify_ota import digest_file, EXPECTED_MD5
-        ota=LOCAL/OTA_URL.rsplit('/',1)[-1];download(OTA_URL,ota,OTA_SHA)
-        if digest_file(ota)[1]!=EXPECTED_MD5: raise RuntimeError('OTA MD5 mismatch')
+        url,digest=FIRMWARE[a.firmware]
+        tree=LOCAL/f'rootfs-{a.firmware}'
+        if tree.exists(): raise RuntimeError(f'rootfs already exists; move .local/{tree.name} aside before rerunning 02')
+        ota=LOCAL/url.rsplit('/',1)[-1];download(url,ota,digest)
+        if digest_file(ota)[1]!=EXPECTED_MD5[ota.name]: raise RuntimeError('OTA MD5 mismatch')
         # Reuse the original boundary validator; extract those validated segments directly.
         import contextlib,io
         buf=io.StringIO()
@@ -152,26 +164,34 @@ def prepare(step,a):
         extractor=LOCAL/'extract.py'
         download('https://raw.githubusercontent.com/stevenjoezhang/xiaoai-agent/352661832dc609da15839cfde82ea6982f91787e/deploy/client-patch/src/extract.py',extractor,'417094a85658cbe8139ea96b4f657f7297d731144c68b696dcf83752c9576369')
         run([sys.executable,extractor,'-s',ota])
+        # The shared extraction directory is about to change.
+        (LOCAL/'firmware.json').unlink(missing_ok=True)
         ex=LOCAL/'extracted';ex.mkdir(exist_ok=True,mode=0o700)
         with ota.open('rb') as f:
             for seg in info['segments']:
                 f.seek(seg['payload_offset']);p=ex/seg['name'];p.write_bytes(f.read(seg['payload_bytes']));p.chmod(0o600)
-        tree=LOCAL/'rootfs-1.62.2'
-        if tree.exists(): raise RuntimeError('rootfs already exists; use existing result or move .local/rootfs-1.62.2 aside')
         exclude=LOCAL/'exclude.txt';exclude.write_text('dev/console\n')
-        run([a.unsquashfs,'-exclude-file',exclude,'-d',tree,ex/'root.squashfs'])
+        # unsquashfs applies the process umask; under our 077 it would narrow ~2000 stock
+        # modes (0755->0700) and they would end up in the image. .local itself stays 0700.
+        old=os.umask(0o022)
+        try: run([a.unsquashfs,'-exclude-file',exclude,'-d',tree,ex/'root.squashfs'])
+        finally: os.umask(old)
         v=(tree/'usr/share/mico/version').read_text()
-        if 'OH2P' not in v or '1.62.2' not in v: raise RuntimeError('rootfs identity mismatch')
+        if 'OH2P' not in v or not re.search(r'\b'+re.escape(a.firmware)+r'\b',v): raise RuntimeError('rootfs identity mismatch')
+        save('firmware.json',{'version':a.firmware})
     elif step==3:
+        selection=LOCAL/'firmware.json'
+        if not selection.exists(): raise RuntimeError('缺少 .local/firmware.json；请先按米家 App 显示的版本运行 02')
+        version=json.loads(selection.read_text())['version']
         key=a.key.expanduser();key.parent.mkdir(exist_ok=True,mode=0o700)
         if not key.exists(): run(['ssh-keygen','-q','-t','rsa','-b','4096','-N','','-f',key])
         key.chmod(0o600)
         if Path(str(key)+'.pub').exists(): Path(str(key)+'.pub').chmod(0o600)
         pub=LOCAL/'patch.pub';pub.write_text(run(['ssh-keygen','-y','-f',key]));pub.chmod(0o600)
         if not run(['ssh-keygen','-lf',pub]).startswith('4096 '): raise RuntimeError('dedicated key must be RSA4096')
-        run([sys.executable,ROOT/'setup/build_minimal_patch.py','--public-key',pub,'--tree',LOCAL/'patched-tree','--image',LOCAL/'root-patched.squashfs','--packer',a.mksquashfs])
+        run([sys.executable,ROOT/'setup/build_minimal_patch.py','--firmware',version,'--public-key',pub,'--tree',LOCAL/'patched-tree','--image',LOCAL/'root-patched.squashfs','--packer',a.mksquashfs])
         (LOCAL/'root-patched.squashfs').chmod(0o600)
-        save('patch.json',{'sha256':sha(LOCAL/'root-patched.squashfs')})
+        save('patch.json',{'sha256':sha(LOCAL/'root-patched.squashfs'),'firmware':version})
     elif step==4:
         vendor=LOCAL/'update.vendor';download(TOOL_URL,vendor,TOOL_SHA)
         out=LOCAL/'update';run(['lipo','-thin','arm64',vendor,'-output',out])
@@ -222,6 +242,10 @@ def prepare(step,a):
             print('注意：音箱在用 boot1/system1，第 7 步将写 system1（已在一台网友的音箱上验证）')
     elif step==7:
         if a.reset_only: reset(a);return
+        selection=LOCAL/'firmware.json'
+        patch=json.loads((LOCAL/'patch.json').read_text())
+        if not selection.exists() or patch.get('firmware')!=json.loads(selection.read_text())['version']:
+            raise RuntimeError('补丁固件版本与第 2 步记录不一致；未写入任何分区；请移走旧的 patched-tree 和 root-patched.squashfs，重跑 03')
         active=boot_part(a)
         if active!=json.loads((LOCAL/'boot-part.json').read_text())['boot_part']:
             raise RuntimeError('boot_part 与第 6 步记录不一致；未写入任何分区；GitHub提Issue')
@@ -229,7 +253,7 @@ def prepare(step,a):
         for name,digest in manifest['files'].items():
             if sha(LOCAL/'backup'/name)!=digest: raise RuntimeError('backup changed')
         image=LOCAL/'root-patched.squashfs';size=image.stat().st_size
-        if sha(image)!=json.loads((LOCAL/'patch.json').read_text())['sha256']: raise RuntimeError('patch hash changed')
+        if sha(image)!=patch['sha256']: raise RuntimeError('patch hash changed')
         if not 0<size<0x02800000: raise RuntimeError('patch length out of range')
         system=SYSTEM[active]
         tool(a,'partition',system,image)
@@ -243,6 +267,8 @@ def entry(step=None):
     p=StatusParser(description=DESC[step],epilog='OK: help complete\nNEXT: 按本步说明操作；日志和产物在.local/。',formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--execute',action='store_true',help='明确允许本步USB命令；默认不接触设备')
     p.add_argument('--i-accept-brick-risk',action='store_true',help='允许单次写入正在使用的 system 分区')
+    if step==2:
+        p.add_argument('--firmware',choices=FIRMWARE,help='必填。选择米家 App 显示的固件版本')
     if step==7:
         p.add_argument('--experimental-boot1',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--reset-only',action='store_true',help='配合--execute只发送一次reset，不写分区')
@@ -254,6 +280,10 @@ def entry(step=None):
     p.add_argument('--update',type=Path,default=LOCAL/'update',help='update路径；离线模拟可替换')
     p.add_argument('--duration',type=float,default=120)
     a=p.parse_args()
+    if step==2 and a.firmware is None:
+        print('STOP: 请加 --firmware 1.62.2 或 --firmware 1.62.41（按米家 App 里这台音箱显示的固件版本）')
+        print('NEXT: 加上版本后重跑 02')
+        p.exit(2)
     if not 3<=a.duration<=120: p.error('duration must be 3..120')
     if step>=5 and not (a.i_accept_brick_risk if step==7 and not a.reset_only else a.execute):
         system='<system0|system1>'

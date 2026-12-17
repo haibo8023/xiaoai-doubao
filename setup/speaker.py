@@ -70,7 +70,7 @@ def discovery(a):
 
 def precheck(a, size):
     text=ssh(a,"cat /usr/share/mico/version; cat /proc/mtd; df -Pk /data; if [ -d /data/xiaoai-plus ]; then echo EXISTING_INSTALL; else echo NEW_INSTALL; fi")
-    if not re.search(r'\bOH2P\b',text) or not re.search(r'\b1\.62\.2\b',text): raise RuntimeError('仅支持OH2P 1.62.2')
+    if not re.search(r'\bOH2P\b',text) or not re.search(r'\b1\.62\.(2|41)\b',text): raise RuntimeError('仅支持OH2P 1.62.2或1.62.41')
     df=ssh(a,"df -Pk /data | tail -1").split()
     if int(df[3])*1024<=size*2: raise RuntimeError('/data剩余空间必须大于安装包两倍')
     return text

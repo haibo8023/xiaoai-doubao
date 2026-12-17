@@ -1,4 +1,4 @@
-"""Offline checks of the startup log wait; no SSH or device access."""
+"""Offline checks of firmware precheck and startup log wait."""
 from pathlib import Path
 import sys
 import subprocess
@@ -9,6 +9,19 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import speaker
+
+class PrecheckTest(unittest.TestCase):
+    def test_supported_firmware_versions(self):
+        for version in ('1.62.2', '1.62.41', '1.62.3', '1.62.410'):
+            identity=f'OH2P\n{version}\n'
+            with self.subTest(version=version), patch.object(
+                speaker, 'ssh', side_effect=[identity, '/dev/data 1024 0 1024 0% /data']
+            ):
+                if version in ('1.62.2', '1.62.41'):
+                    self.assertEqual(speaker.precheck(None, 0), identity)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, r'仅支持OH2P 1\.62\.2或1\.62\.41'):
+                        speaker.precheck(None, 0)
 
 class ReadyTest(unittest.TestCase):
     def test_waits_for_both_new_messages(self):

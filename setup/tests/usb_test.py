@@ -24,7 +24,8 @@ class USBTest(unittest.TestCase):
         (self.local/'extracted/boot.img.encrypt').write_bytes(boot)
         (self.local/'extracted/root.squashfs').write_bytes(b'STOCK')
         (self.local/'root-patched.squashfs').write_bytes(b'PATCH')
-        (self.local/'patch.json').write_text(json.dumps({'sha256':hashlib.sha256(b'PATCH').hexdigest()}))
+        (self.local/'firmware.json').write_text(json.dumps({'version':'1.62.41'}))
+        (self.local/'patch.json').write_text(json.dumps({'sha256':hashlib.sha256(b'PATCH').hexdigest(),'firmware':'1.62.41'}))
         self.mode='ok';self.write('mode','ok')
         self.ioreg=self.root/'ioreg';self.update=self.root/'update'
         self.ioreg.write_text('''#!/usr/bin/env python3
@@ -90,6 +91,17 @@ elif a[0]=='partition':
         return p
     def backup(self):
         self.run_step(5,'--execute');self.run_step(6,'--execute')
+    def test_step2_requires_firmware(self):
+        result=self.run_step(2,ok=False)
+        self.assertEqual(result.stdout.splitlines()[-2], 'STOP: 请加 --firmware 1.62.2 或 --firmware 1.62.41（按米家 App 里这台音箱显示的固件版本）')
+    def test_flash_firmware_mismatch(self):
+        self.backup()
+        (self.local/'firmware.json').write_text(json.dumps({'version':'1.62.2'}))
+        result=self.run_step(7,'--i-accept-brick-risk',ok=False)
+        self.assertIn('补丁固件版本与第 2 步记录不一致；未写入任何分区',result.stdout)
+        self.assertIn('重跑 03',result.stdout)
+        calls=(self.root/'calls').read_text().splitlines()
+        self.assertFalse(any(line.startswith('partition ') for line in calls))
     def test_success(self):
         self.backup();self.run_step(7,'--i-accept-brick-risk');self.assertTrue((self.root/'reset').exists())
         calls=(self.root/'calls').read_text();self.assertEqual(calls.count('partition system0'),1);self.assertEqual(calls.count('reset'),1)

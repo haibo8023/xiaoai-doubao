@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the OH2P 1.62.2 rootfs with only key-only SSH and a boot hook.
+"""Rebuild the OH2P 1.62.2 or 1.62.41 rootfs with key-only SSH and a boot hook.
 
 This is an offline builder. It never invokes the Amlogic update tool or reads USB.
 The public key is read locally; the private key is never opened.
@@ -8,13 +8,14 @@ The public key is read locally; the private key is never opened.
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from firmware import FIRMWARE
 
 
 BASE = Path(__file__).resolve().parent
-SOURCE = BASE.parent / ".local/rootfs-1.62.2"
 PACKER = Path(shutil.which("mksquashfs") or "mksquashfs")
 EPOCH = 1776396243
 EXPECTED = {
@@ -51,6 +52,7 @@ def write_file(path: Path, data: bytes, mode: int) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--firmware", choices=FIRMWARE, required=True)
     p.add_argument("--packer", type=Path, default=PACKER)
     p.add_argument("--public-key", type=Path, required=True)
     p.add_argument("--tree", type=Path, required=True)
@@ -58,13 +60,14 @@ def main() -> None:
     args = p.parse_args()
     tree, image = args.tree.resolve(), args.image.resolve()
     assets = (BASE.parent / ".local").resolve()
+    source = assets / f"rootfs-{args.firmware}"
     if tree.parent != assets or image.parent != assets or tree.exists() or image.exists():
         p.error("new tree and image paths must be direct children of .local/")
     for rel, expected in EXPECTED.items():
-        if sha256(SOURCE / rel) != expected:
+        if sha256(source / rel) != expected:
             raise SystemExit(f"STOP: original {rel} hash mismatch")
-    version = (SOURCE / "usr/share/mico/version").read_text()
-    if "OH2P" not in version or "1.62.2" not in version:
+    version = (source / "usr/share/mico/version").read_text()
+    if "OH2P" not in version or not re.search(r"\b" + re.escape(args.firmware) + r"\b", version):
         raise SystemExit("STOP: source rootfs identity mismatch")
     public = args.public_key.resolve().read_bytes()
     if not public.startswith(b"ssh-rsa "):
@@ -72,7 +75,7 @@ def main() -> None:
     if not args.packer.is_file():
         raise SystemExit("STOP: local mksquashfs missing")
 
-    shutil.copytree(SOURCE, tree, symlinks=True, copy_function=shutil.copy2)
+    shutil.copytree(source, tree, symlinks=True, copy_function=shutil.copy2)
     dropbear_config = tree / "etc/config/dropbear"
     config = dropbear_config.read_text()
     for option in ("PasswordAuth", "RootPasswordAuth"):

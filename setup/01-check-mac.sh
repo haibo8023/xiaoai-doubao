@@ -29,4 +29,4 @@ if [[ $brew_missing != 0 || ${#missing[@]} != 0 ]]; then
   printf '%s\n' 'STOP: 缺少依赖' 'NEXT: 自行安装上述依赖，然后重跑 bash setup/01-check-mac.sh'
   exit 1
 fi
-printf '%s\n' 'OK: Mac依赖齐全' 'NEXT: bash setup/02-get-firmware.sh'
+printf '%s\n' 'OK: Mac依赖齐全' 'NEXT: bash setup/02-get-firmware.sh --firmware <米家 App 显示的版本>'
