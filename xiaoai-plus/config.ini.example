@@ -53,6 +53,11 @@ echo_canceller = apm
 daily_token_limit = 0
 
 [audio]
+# Optional ALSA overrides. These defaults are for OH2P, not verified on L17A.
+# Capture must support 16 kHz S32_LE. Use 1, 2 or 4 channels.
+# input_device = noop
+# output_device = Playback
+# capture_channels = 4
 # Playback shares the system mysoftvol; 0.90 keeps PCM headroom without clipping.
 playback_gain = 0.90
 # Diagnostic only: save at most 5 seconds of decoded output to a private /tmp raw file.

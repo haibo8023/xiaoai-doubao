@@ -123,7 +123,7 @@ struct Memory {
 
 struct Config {
   Realtime realtime;
-  AudioPreset audio;
+  AudioPreset audio{"noop", "Playback", 16000, 4, 32};
   Wakeup wakeup;
   BudgetPreset budget;
   ConversationPreset conversation;

@@ -255,6 +255,15 @@ void Config::validate(bool memory_only) const {
   }
   if (wakeup.s32_shift != 8 && wakeup.s32_shift != 16)
     throw std::runtime_error("wakeup.s32_shift must be 8 or 16");
+  for (const auto& device : {audio.input_device, audio.output_device}) {
+    if (device.empty() || device.size() > 128 || device.front() == '-' ||
+        device.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:,.-=") != std::string::npos)
+      throw std::runtime_error("invalid ALSA PCM device name");
+  }
+  if (wakeup.input_channel >= audio.channels)
+    throw std::runtime_error("selected wakeup channel is not available");
+  if (audio.channels < 4 && conversation.echo_canceller == "subband")
+    throw std::runtime_error("subband requires the fourth reference channel");
   if (wakeup.input_channel < -1 || wakeup.input_channel > 2)
     throw std::runtime_error("wakeup.input_channel must be beamformed or 0..2");
   if(wakeup.kws_num_threads<1)throw std::runtime_error("wakeup.kws_num_threads must be positive");
@@ -448,6 +457,13 @@ Config load(const std::string& path, bool memory_only) {
 
     if (auto it = sections.find("audio"); it != sections.end()) {
       const auto& kv = it->second;
+      SetIfPresent(kv, "input_device", &cfg.audio.input_device);
+      SetIfPresent(kv, "output_device", &cfg.audio.output_device);
+      if (auto n = kv.find("capture_channels"); n != kv.end()) {
+        if (n->second != "1" && n->second != "2" && n->second != "4")
+          throw std::runtime_error("audio.capture_channels must be 1, 2 or 4");
+        cfg.audio.channels = n->second[0] - '0';
+      }
       SetIfPresent(kv, "playback_gain", &cfg.audio.playback_gain);
       if (auto dump = kv.find("dump_output_audio_raw"); dump != kv.end()) {
         if (dump->second != "0" && dump->second != "1")

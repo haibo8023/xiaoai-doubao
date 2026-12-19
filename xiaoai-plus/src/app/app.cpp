@@ -234,15 +234,13 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
   }
   if ((kws_s32_shift_ != 8 && kws_s32_shift_ != 16) ||
       kws_input_channel_ < -1 || kws_input_channel_ > 2 ||
+      kws_input_channel_ >= cfg_.audio.channels ||
       !(cfg_.wakeup.kws_threshold > 0.0f && cfg_.wakeup.kws_threshold <= 1.0f)) {
     throw std::invalid_argument("invalid KWS PCM configuration");
   }
-  // Keep runtime behavior aligned with open-xiaoai defaults.
-  cfg_.audio.input_device = "noop";
-  cfg_.audio.output_device = "Playback";
+  // Keep configured ALSA names and channel count. Capture stays at 16 kHz S32_LE.
   cfg_.audio.sample_rate = 16000;
-  cfg_.audio.channels = 4;
-  cfg_.audio.bits_per_sample = 32;  // Record S32_LE; PDM data is in lower 24 bits
+  cfg_.audio.bits_per_sample = 32;
   cfg_.audio.buffer_size = 1440;
   cfg_.audio.period_size = 360;
 
@@ -251,7 +249,7 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
     kws_stats_ = std::make_unique<audio::KwsDiagnostics>(cfg_.audio.channels);
   }
 
-  // Cloud TTS is 24 kHz mono S16LE; capture/KWS remain 16 kHz, 4-ch S32LE.
+  // Cloud TTS is 24 kHz mono S16LE; capture/KWS remain 16 kHz S32LE.
   config::Audio player_audio = config::MakeTtsPlaybackAudio(cfg_.audio);
   if (!kws_only_) {
     player_ = std::make_unique<audio::AplayPlayer>(player_audio, cfg_.budget.output_queue_frames);

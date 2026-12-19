@@ -202,6 +202,20 @@ int main() {
   const auto mapped = xiaoai_plus::config::load(path);
   assert(mapped.stop_key.device == "/dev/input/event1" && mapped.stop_key.key_code == 164);
   assert(mapped.audio.playback_gain == 0.75f);
+  assert(mapped.audio.input_device=="noop" && mapped.audio.output_device=="Playback" && mapped.audio.channels==4);
+  auto profile=[&](const std::string& settings){
+    { std::ofstream out(path); out<<"[realtime]\napi_key=test-only-key\n[audio]\n"<<settings<<"\n"; }
+    return xiaoai_plus::config::load(path);
+  };
+  auto mono=profile("input_device=plughw:0,0\noutput_device=default\ncapture_channels=1");
+  assert(mono.audio.channels==1 && mono.audio.input_device=="plughw:0,0" && mono.audio.output_device=="default");
+  assert(profile("capture_channels=2").audio.channels==2);
+  for (auto raw: {"capture_channels=2junk", "capture_channels=3", "input_device=--help", "output_device=../foo",
+                 "capture_channels=1\n[wakeup]\ninput_channel=2", "capture_channels=2\n[conversation]\necho_canceller=subband"}) {
+    bool bad=false;
+    try { (void)profile(raw); } catch (const std::runtime_error&) { bad=true; }
+    assert(bad);
+  }
   for (const std::string raw : {"164tail", "-2", "999999999999999999999"}) {
     { std::ofstream out(path); out << "[realtime]\napi_key = test-only-key\n[stop_key]\nkey_code = " << raw << "\n"; }
     bool bad = false; try { (void)xiaoai_plus::config::load(path); }
